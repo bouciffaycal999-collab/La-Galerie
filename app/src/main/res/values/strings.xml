@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Tile Atelier</string>
+    <string name="nav_gallery">Gallery</string>
+    <string name="nav_stock">Stock</string>
+    <string name="nav_visualizer">3D Studio</string>
+    <string name="filter_all">All</string>
+    <string name="filter_dimension">Dimension</string>
+    <string name="filter_color">Color</string>
+    <string name="filter_factory">Factory</string>
+    <string name="filter_finition">Finition</string>
+    <string name="presentation_mode">Client Mode</string>
+    <string name="exit_presentation_mode">Exit</string>
+    <string name="empty_gallery_title">Curate Your Showroom</string>
+    <string name="empty_gallery_subtitle">Add your dimensions, colors, factories, and finitions in Stock, then crop exact tile samples from your gallery.</string>
+    <string name="action_go_to_stock">Open Stock</string>
+    <string name="action_add_tile">New Tile Model</string>
+    <string name="action_crop_from_gallery">Pick &amp; Crop Photo</string>
+    <string name="action_save_tile">Save Tile</string>
+    <string name="action_add_album_photos">Add Album Photos</string>
+    <string name="visualizer_solo_tile">Solo Tile</string>
+    <string name="visualizer_z_layers">Z-Index Stack</string>
+</resources>
