@@ -1,10 +1,10 @@
 package com.example.data.local
 
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
-import androidx.room.Embedded
 import androidx.room.Relation
 
 enum class FilterCategory(val label: String) {
@@ -33,11 +33,15 @@ data class TileModelEntity(
     val color: String,
     val factory: String,
     val finition: String,
+    val finitions: List<String> = emptyList(),
     val croppedTilePath: String,
     val aspectRatio: Float = 1f,
     val zIndexOrder: Int = 0,
     val createdAt: Long = System.currentTimeMillis()
-)
+) {
+    fun effectiveFinitions(): List<String> =
+        if (finitions.isNotEmpty()) finitions else listOfNotNull(finition.takeIf { it.isNotBlank() })
+}
 
 @Entity(
     tableName = "tile_album_photos",

@@ -42,6 +42,7 @@ import com.example.ui.TileShowroomViewModel
 import com.example.ui.cropper.TileCropperScreen
 import com.example.ui.gallery.ModelAlbumVisualizerScreen
 import com.example.ui.gallery.ShowroomGalleryScreen
+import com.example.ui.stock.AddTileWizardScreen
 import com.example.ui.stock.StockManagerScreen
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ObsidianBg
@@ -60,8 +61,9 @@ private enum class MainTab {
 
 private sealed interface ActiveOverlay {
     data object None : ActiveOverlay
+    data object AddTileWizard : ActiveOverlay
     data class ModelAlbum(val modelId: Long) : ActiveOverlay
-    data class CropForNewTile(val dimensionHint: String) : ActiveOverlay
+    data class CropForWizard(val dimensionHint: String) : ActiveOverlay
     data class CropForAlbum(val modelId: Long, val dimensionHint: String) : ActiveOverlay
 }
 
@@ -95,18 +97,18 @@ fun TileAtelierApp() {
     val filterSelection by viewModel.filterSelection.collectAsStateWithLifecycle()
     val isPresentationMode by viewModel.isPresentationMode.collectAsStateWithLifecycle()
     val cropSession by viewModel.cropSession.collectAsStateWithLifecycle()
+    val wizardDraft by viewModel.wizardDraft.collectAsStateWithLifecycle()
     val visualizerLayers by viewModel.visualizerLayers.collectAsStateWithLifecycle()
     val selectedLayerId by viewModel.selectedLayerId.collectAsStateWithLifecycle()
     val soloActiveTile by viewModel.soloActiveTile.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(MainTab.GALLERY) }
     var overlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
-    var showCreateTileSheet by remember { mutableStateOf(false) }
 
     when (val activeOverlay = overlay) {
-        is ActiveOverlay.CropForNewTile -> {
+        is ActiveOverlay.CropForWizard -> {
             BackHandler {
-                overlay = ActiveOverlay.None
+                overlay = ActiveOverlay.AddTileWizard
             }
             TileCropperScreen(
                 cropSession = cropSession,
@@ -117,14 +119,51 @@ fun TileAtelierApp() {
                 onGeneratePreview = { viewModel.generateCroppedPreview(activeOverlay.dimensionHint) },
                 onClearPreview = viewModel::clearCropPreview,
                 onConfirmCrop = {
-                    if (cropSession.croppedPreview == null) {
-                        viewModel.generateCroppedPreview(activeOverlay.dimensionHint)
+                    if (cropSession.croppedPreview != null) {
+                        overlay = ActiveOverlay.AddTileWizard
+                    } else {
+                        viewModel.generateCroppedPreview(activeOverlay.dimensionHint) {
+                            overlay = ActiveOverlay.AddTileWizard
+                        }
                     }
-                    overlay = ActiveOverlay.None
-                    currentTab = MainTab.STOCK
-                    showCreateTileSheet = true
                 },
                 onBack = {
+                    overlay = ActiveOverlay.AddTileWizard
+                }
+            )
+            return
+        }
+
+        is ActiveOverlay.AddTileWizard -> {
+            AddTileWizardScreen(
+                draft = wizardDraft,
+                cropSession = cropSession,
+                attributes = attributes,
+                onSetStep = viewModel::setWizardStep,
+                onPickPhotoForCrop = { uri ->
+                    viewModel.loadSourcePhotoForCrop(uri) {
+                        overlay = ActiveOverlay.CropForWizard(wizardDraft.dimension)
+                    }
+                },
+                onReopenCropper = {
+                    viewModel.clearCropPreview()
+                    overlay = ActiveOverlay.CropForWizard(wizardDraft.dimension)
+                },
+                onAddExtraAlbumUris = viewModel::addWizardExtraAlbumUris,
+                onSelectFactory = viewModel::setWizardFactory,
+                onSelectDimension = viewModel::setWizardDimension,
+                onToggleFinition = viewModel::toggleWizardFinition,
+                onAddNewFinition = viewModel::addNewWizardFinition,
+                onSelectColor = viewModel::setWizardColor,
+                onUpdateModelName = viewModel::setWizardModelName,
+                onSaveArticle = {
+                    viewModel.saveWizardTileModel {
+                        overlay = ActiveOverlay.None
+                        currentTab = MainTab.GALLERY
+                    }
+                },
+                onClose = {
+                    viewModel.resetWizard()
                     overlay = ActiveOverlay.None
                 }
             )
@@ -169,11 +208,12 @@ fun TileAtelierApp() {
                         viewModel.addRawPhotosToModelAlbum(model.model.id, uris)
                     },
                     onCropPhotoIntoAlbum = { uri ->
-                        viewModel.loadSourcePhotoForCrop(uri)
-                        overlay = ActiveOverlay.CropForAlbum(
-                            modelId = model.model.id,
-                            dimensionHint = model.model.dimension
-                        )
+                        viewModel.loadSourcePhotoForCrop(uri) {
+                            overlay = ActiveOverlay.CropForAlbum(
+                                modelId = model.model.id,
+                                dimensionHint = model.model.dimension
+                            )
+                        }
                     },
                     onDeleteAlbumPhoto = viewModel::deleteAlbumPhoto,
                     onOpenZIndexStudio = {
@@ -295,6 +335,10 @@ fun TileAtelierApp() {
                             viewModel.openTileInVisualizer(model)
                             currentTab = MainTab.VISUALIZER
                         },
+                        onQuickAddTile = {
+                            viewModel.resetWizard()
+                            overlay = ActiveOverlay.AddTileWizard
+                        },
                         onGoToStock = {
                             currentTab = MainTab.STOCK
                         }
@@ -319,7 +363,8 @@ fun TileAtelierApp() {
                         onScaleLayer = viewModel::scaleLayer,
                         onRemoveLayer = viewModel::removeVisualizerLayer,
                         onGoToStock = {
-                            currentTab = MainTab.STOCK
+                            viewModel.resetWizard()
+                            overlay = ActiveOverlay.AddTileWizard
                         }
                     )
                 }
@@ -331,35 +376,12 @@ fun TileAtelierApp() {
                     StockManagerScreen(
                         attributes = attributes,
                         models = allModels,
-                        cropSession = cropSession,
-                        showCreateSheet = showCreateTileSheet,
-                        onOpenCreateSheet = { showCreateTileSheet = true },
-                        onDismissCreateSheet = {
-                            showCreateTileSheet = false
-                            viewModel.clearCropSession()
+                        onStartAddTileWizard = {
+                            viewModel.resetWizard()
+                            overlay = ActiveOverlay.AddTileWizard
                         },
                         onAddAttribute = viewModel::addStockAttribute,
                         onDeleteAttribute = viewModel::deleteStockAttribute,
-                        onPickPhotoForNewTileCrop = { uri, dimHint ->
-                            viewModel.loadSourcePhotoForCrop(uri)
-                            showCreateTileSheet = false
-                            overlay = ActiveOverlay.CropForNewTile(dimHint)
-                        },
-                        onSaveTileModel = { name, dim, color, factory, finition, zOrder, extraUris ->
-                            viewModel.saveCroppedTileModel(
-                                name = name,
-                                dimension = dim,
-                                color = color,
-                                factory = factory,
-                                finition = finition,
-                                zIndexOrder = zOrder,
-                                extraAlbumUris = extraUris,
-                                onSaved = {
-                                    showCreateTileSheet = false
-                                    currentTab = MainTab.GALLERY
-                                }
-                            )
-                        },
                         onOpenModelAlbum = { model ->
                             overlay = ActiveOverlay.ModelAlbum(model.model.id)
                         },

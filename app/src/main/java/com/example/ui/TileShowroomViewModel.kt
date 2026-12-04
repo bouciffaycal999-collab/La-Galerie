@@ -64,6 +64,26 @@ data class CropSessionState(
     val errorMessage: String? = null
 )
 
+enum class WizardStep(val stepNumber: Int, val title: String) {
+    PHOTO_AND_CROP(1, "Tile Photo"),
+    FACTORY(2, "Factory"),
+    DIMENSION(3, "Dimension"),
+    FINITION(4, "Finition (up to 3)"),
+    COLOR_AND_SAVE(5, "Color & Save")
+}
+
+data class AddTileWizardDraft(
+    val step: WizardStep = WizardStep.PHOTO_AND_CROP,
+    val factory: String = "",
+    val dimension: String = "",
+    val finitions: List<String> = emptyList(),
+    val color: String = "",
+    val colorHex: Long? = null,
+    val modelName: String = "",
+    val extraAlbumUris: List<Uri> = emptyList(),
+    val isSaving: Boolean = false
+)
+
 class TileShowroomViewModel(
     private val repository: TileCatalogRepository,
     private val imageStorage: TileImageStorage
@@ -87,15 +107,20 @@ class TileShowroomViewModel(
     ) { models, filter ->
         models.filter { item ->
             val m = item.model
+            val finMatch = filter.selectedFinition == null ||
+                m.effectiveFinitions().any { it.equals(filter.selectedFinition, ignoreCase = true) }
             (filter.selectedDimension == null || m.dimension.equals(filter.selectedDimension, ignoreCase = true)) &&
                 (filter.selectedColor == null || m.color.equals(filter.selectedColor, ignoreCase = true)) &&
                 (filter.selectedFactory == null || m.factory.equals(filter.selectedFactory, ignoreCase = true)) &&
-                (filter.selectedFinition == null || m.finition.equals(filter.selectedFinition, ignoreCase = true))
+                finMatch
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _cropSession = MutableStateFlow(CropSessionState())
     val cropSession: StateFlow<CropSessionState> = _cropSession.asStateFlow()
+
+    private val _wizardDraft = MutableStateFlow(AddTileWizardDraft())
+    val wizardDraft: StateFlow<AddTileWizardDraft> = _wizardDraft.asStateFlow()
 
     private val _visualizerLayers = MutableStateFlow<List<VisualizerLayer>>(emptyList())
     val visualizerLayers: StateFlow<List<VisualizerLayer>> = _visualizerLayers.asStateFlow()
@@ -160,7 +185,141 @@ class TileShowroomViewModel(
         }
     }
 
-    fun loadSourcePhotoForCrop(uri: Uri) {
+    // --- Step-by-step Wizard Actions ---
+
+    fun resetWizard() {
+        _wizardDraft.value = AddTileWizardDraft()
+        _cropSession.value = CropSessionState()
+    }
+
+    fun setWizardStep(step: WizardStep) {
+        _wizardDraft.update { it.copy(step = step) }
+    }
+
+    fun setWizardFactory(factory: String, advance: Boolean = true) {
+        val clean = factory.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            repository.addAttribute(FilterCategory.FACTORY, clean)
+        }
+        _wizardDraft.update {
+            it.copy(
+                factory = clean,
+                step = if (advance) WizardStep.DIMENSION else it.step
+            )
+        }
+    }
+
+    fun setWizardDimension(dimension: String, advance: Boolean = true) {
+        val clean = dimension.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            repository.addAttribute(FilterCategory.DIMENSION, clean)
+        }
+        _wizardDraft.update {
+            it.copy(
+                dimension = clean,
+                step = if (advance) WizardStep.FINITION else it.step
+            )
+        }
+    }
+
+    fun toggleWizardFinition(finition: String) {
+        val clean = finition.trim()
+        if (clean.isBlank()) return
+        _wizardDraft.update { draft ->
+            val exists = draft.finitions.any { it.equals(clean, ignoreCase = true) }
+            val updated = when {
+                exists -> draft.finitions.filterNot { it.equals(clean, ignoreCase = true) }
+                draft.finitions.size < 3 -> draft.finitions + clean
+                else -> draft.finitions
+            }
+            draft.copy(finitions = updated)
+        }
+    }
+
+    fun addNewWizardFinition(finition: String) {
+        val clean = finition.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            repository.addAttribute(FilterCategory.FINITION, clean)
+        }
+        _wizardDraft.update { draft ->
+            val exists = draft.finitions.any { it.equals(clean, ignoreCase = true) }
+            val updated = if (!exists && draft.finitions.size < 3) {
+                draft.finitions + clean
+            } else {
+                draft.finitions
+            }
+            draft.copy(finitions = updated)
+        }
+    }
+
+    fun setWizardColor(color: String, colorHex: Long?) {
+        val clean = color.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            repository.addAttribute(FilterCategory.COLOR, clean, colorHex)
+        }
+        _wizardDraft.update { it.copy(color = clean, colorHex = colorHex) }
+    }
+
+    fun setWizardModelName(name: String) {
+        _wizardDraft.update { it.copy(modelName = name) }
+    }
+
+    fun addWizardExtraAlbumUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        _wizardDraft.update { it.copy(extraAlbumUris = (it.extraAlbumUris + uris).distinct()) }
+    }
+
+    fun removeWizardExtraAlbumUri(uri: Uri) {
+        _wizardDraft.update { it.copy(extraAlbumUris = it.extraAlbumUris - uri) }
+    }
+
+    fun saveWizardTileModel(onSaved: (Long) -> Unit) {
+        val session = _cropSession.value
+        val draft = _wizardDraft.value
+        val source = session.sourceBitmap ?: return
+        if (draft.isSaving) return
+
+        viewModelScope.launch {
+            _wizardDraft.update { it.copy(isSaving = true) }
+            val targetRatio = TileCatalogRepository.parseAspectRatio(draft.dimension)
+            val finalBitmap = session.croppedPreview ?: withContext(Dispatchers.Default) {
+                TilePerspectiveCropper.warpTileQuad(
+                    source = source,
+                    quad = session.quad,
+                    targetAspectRatio = targetRatio,
+                    occludedCorner = session.occludedCorner
+                )
+            }
+            val tilePath = imageStorage.saveCroppedTilePng(finalBitmap)
+            val extraPaths = draft.extraAlbumUris.mapNotNull { uri ->
+                imageStorage.saveAlbumPhotoFromUri(uri)
+            }
+            val computedAspect = finalBitmap.width.toFloat() / finalBitmap.height.toFloat().coerceAtLeast(1f)
+            val modelId = repository.createTileModel(
+                name = draft.modelName,
+                dimension = draft.dimension,
+                color = draft.color,
+                colorHex = draft.colorHex,
+                factory = draft.factory,
+                finitions = draft.finitions,
+                croppedTilePath = tilePath,
+                aspectRatio = targetRatio ?: computedAspect,
+                zIndexOrder = 1,
+                extraAlbumPaths = extraPaths
+            )
+            _wizardDraft.value = AddTileWizardDraft()
+            _cropSession.value = CropSessionState()
+            onSaved(modelId)
+        }
+    }
+
+    // --- Cropper Actions ---
+
+    fun loadSourcePhotoForCrop(uri: Uri, onLoaded: (() -> Unit)? = null) {
         viewModelScope.launch {
             _cropSession.update { it.copy(isProcessing = true, errorMessage = null) }
             val bitmap = imageStorage.decodeUriToBitmap(uri, maxEdgePx = 2048)
@@ -176,6 +335,7 @@ class TileShowroomViewModel(
                     occludedCorner = OverlapCorner.NONE,
                     isProcessing = false
                 )
+                onLoaded?.invoke()
             }
         }
     }
@@ -203,7 +363,7 @@ class TileShowroomViewModel(
         _cropSession.update { it.copy(occludedCorner = corner, croppedPreview = null) }
     }
 
-    fun generateCroppedPreview(dimensionLabel: String) {
+    fun generateCroppedPreview(dimensionLabel: String, onFinished: (() -> Unit)? = null) {
         val session = _cropSession.value
         val source = session.sourceBitmap ?: return
         viewModelScope.launch {
@@ -218,6 +378,7 @@ class TileShowroomViewModel(
                 )
             }
             _cropSession.update { it.copy(croppedPreview = warped, isProcessing = false) }
+            onFinished?.invoke()
         }
     }
 
@@ -227,50 +388,6 @@ class TileShowroomViewModel(
 
     fun clearCropSession() {
         _cropSession.value = CropSessionState()
-    }
-
-    fun saveCroppedTileModel(
-        name: String,
-        dimension: String,
-        color: String,
-        factory: String,
-        finition: String,
-        zIndexOrder: Int,
-        extraAlbumUris: List<Uri>,
-        onSaved: (Long) -> Unit
-    ) {
-        val session = _cropSession.value
-        val source = session.sourceBitmap ?: return
-        viewModelScope.launch {
-            _cropSession.update { it.copy(isProcessing = true) }
-            val targetRatio = TileCatalogRepository.parseAspectRatio(dimension)
-            val finalBitmap = session.croppedPreview ?: withContext(Dispatchers.Default) {
-                TilePerspectiveCropper.warpTileQuad(
-                    source = source,
-                    quad = session.quad,
-                    targetAspectRatio = targetRatio,
-                    occludedCorner = session.occludedCorner
-                )
-            }
-            val tilePath = imageStorage.saveCroppedTilePng(finalBitmap)
-            val extraPaths = extraAlbumUris.mapNotNull { uri ->
-                imageStorage.saveAlbumPhotoFromUri(uri)
-            }
-            val computedAspect = finalBitmap.width.toFloat() / finalBitmap.height.toFloat().coerceAtLeast(1f)
-            val modelId = repository.createTileModel(
-                name = name,
-                dimension = dimension,
-                color = color,
-                factory = factory,
-                finition = finition,
-                croppedTilePath = tilePath,
-                aspectRatio = targetRatio ?: computedAspect,
-                zIndexOrder = zIndexOrder,
-                extraAlbumPaths = extraPaths
-            )
-            _cropSession.value = CropSessionState()
-            onSaved(modelId)
-        }
     }
 
     fun cropAndAppendToModelAlbum(modelId: Long, dimensionLabel: String, onComplete: () -> Unit) {

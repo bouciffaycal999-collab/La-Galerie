@@ -14,6 +14,14 @@ class TileTypeConverters {
     @TypeConverter
     fun toFilterCategory(value: String): FilterCategory =
         enumValues<FilterCategory>().firstOrNull { it.name == value } ?: FilterCategory.DIMENSION
+
+    @TypeConverter
+    fun fromStringList(list: List<String>): String =
+        list.joinToString(separator = "\u001F") { it.replace("\u001F", "") }
+
+    @TypeConverter
+    fun toStringList(raw: String): List<String> =
+        if (raw.isBlank()) emptyList() else raw.split("\u001F").filter { it.isNotBlank() }
 }
 
 @Database(
@@ -22,7 +30,7 @@ class TileTypeConverters {
         TileModelEntity::class,
         TileAlbumPhotoEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(TileTypeConverters::class)
@@ -39,7 +47,10 @@ abstract class TileAtelierDatabase : RoomDatabase() {
                     context.applicationContext,
                     TileAtelierDatabase::class.java,
                     "tile_atelier.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

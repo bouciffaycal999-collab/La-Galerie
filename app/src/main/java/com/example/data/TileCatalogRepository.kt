@@ -53,24 +53,31 @@ class TileCatalogRepository(
         name: String,
         dimension: String,
         color: String,
+        colorHex: Long?,
         factory: String,
-        finition: String,
+        finitions: List<String>,
         croppedTilePath: String,
         aspectRatio: Float,
         zIndexOrder: Int,
         extraAlbumPaths: List<String> = emptyList()
     ): Long {
-        val cleanName = name.trim().ifBlank { "Untitled Model" }
         val cleanDim = dimension.trim()
         val cleanColor = color.trim()
         val cleanFactory = factory.trim()
-        val cleanFinition = finition.trim()
+        val cleanFinitions = finitions.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(3)
+        val joinedFinition = cleanFinitions.joinToString(" • ")
 
-        // Ensure every specification entered for a model also appears dynamically in the filter list
+        val cleanName = name.trim().ifBlank {
+            listOf(cleanFactory, cleanDim, cleanColor).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Tile Model" }
+        }
+
+        // Auto-sync every specification entered in the wizard so it appears immediately in future proposals & gallery filters
         if (cleanDim.isNotEmpty()) addAttribute(FilterCategory.DIMENSION, cleanDim)
-        if (cleanColor.isNotEmpty()) addAttribute(FilterCategory.COLOR, cleanColor)
+        if (cleanColor.isNotEmpty()) addAttribute(FilterCategory.COLOR, cleanColor, colorHex)
         if (cleanFactory.isNotEmpty()) addAttribute(FilterCategory.FACTORY, cleanFactory)
-        if (cleanFinition.isNotEmpty()) addAttribute(FilterCategory.FINITION, cleanFinition)
+        cleanFinitions.forEach { fin ->
+            addAttribute(FilterCategory.FINITION, fin)
+        }
 
         val modelId = dao.insertTileModel(
             TileModelEntity(
@@ -78,14 +85,14 @@ class TileCatalogRepository(
                 dimension = cleanDim,
                 color = cleanColor,
                 factory = cleanFactory,
-                finition = cleanFinition,
+                finition = joinedFinition,
+                finitions = cleanFinitions,
                 croppedTilePath = croppedTilePath,
                 aspectRatio = aspectRatio,
                 zIndexOrder = zIndexOrder
             )
         )
 
-        // First album photo is the exact cropped tile sample itself
         dao.insertAlbumPhoto(
             TileAlbumPhotoEntity(
                 tileModelId = modelId,
@@ -120,7 +127,7 @@ class TileCatalogRepository(
                 TileAlbumPhotoEntity(
                     tileModelId = modelId,
                     imagePath = path,
-                    caption = if (isCropped) "Cropped Sample" else "Showroom View",
+                    caption = if (isCropped) "Cropped Sample" else "Product Photo",
                     isCroppedSample = isCropped,
                     sortOrder = order++
                 )
@@ -133,10 +140,6 @@ class TileCatalogRepository(
         if (!photo.isCroppedSample) {
             imageStorage.deleteImageIfOwned(photo.imagePath)
         }
-    }
-
-    suspend fun updateTileZIndex(modelId: Long, newZIndex: Int) {
-        dao.updateTileZIndex(modelId, newZIndex)
     }
 
     suspend fun deleteTileModel(item: TileModelWithAlbum) {

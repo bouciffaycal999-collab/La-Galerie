@@ -453,11 +453,12 @@ fun ModelAlbumVisualizerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val finitionsStr = item.model.effectiveFinitions().joinToString(" / ")
                         val specs = listOf(
                             item.model.dimension,
                             item.model.color,
                             item.model.factory,
-                            item.model.finition
+                            finitionsStr
                         ).filter { it.isNotBlank() }.joinToString(" • ")
                         Text(
                             text = specs,
