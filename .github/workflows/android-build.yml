@@ -2,10 +2,11 @@ name: Build Tile Atelier Android APK
 
 on:
   push:
-    branches: [ main, master ]
   pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -20,6 +21,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -41,9 +45,22 @@ jobs:
       - name: Run unit tests & build Debug APK
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug
 
-      - name: Upload Debug APK artifact
+      - name: Copy APK with readable name
+        run: cp app/build/outputs/apk/debug/app-debug.apk TileAtelier-debug.apk
+
+      - name: Upload APK as Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tile-atelier-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: TileAtelier-debug-apk
+          path: TileAtelier-debug.apk
           if-no-files-found: error
+
+      - name: Publish APK to GitHub Releases
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: Tile Atelier Latest APK
+          files: TileAtelier-debug.apk
+          make_latest: true
